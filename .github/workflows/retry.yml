@@ -1,0 +1,69 @@
+name: oci-arm-retry
+
+on:
+  schedule:
+    # 每 5 分钟触发一次；每个 job 只轮询 4 分钟就结束，避免堆积
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oci-arm-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install OCI SDK
+        run: pip install -r requirements.txt
+
+      - name: Prepare OCI credentials
+        env:
+          OCI_CONFIG: ${{ secrets.OCI_CONFIG }}
+          OCI_API_KEY: ${{ secrets.OCI_API_KEY }}
+          OCI_SSH_PUBLIC_KEY: ${{ secrets.OCI_SSH_PUBLIC_KEY }}
+        run: |
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_API_KEY" > ~/.oci/oci_api_key.pem
+          printf '%s\n' "$OCI_SSH_PUBLIC_KEY" > ~/.oci/ssh_key.pub
+          printf '%s\n' "$OCI_CONFIG" > ~/.oci/config
+          sed -i "s|/home/runner|$HOME|g" ~/.oci/config
+          chmod 600 ~/.oci/oci_api_key.pem ~/.oci/config
+          echo "配置就绪：$(grep -c . ~/.oci/config) 行，key $(stat -c%s ~/.oci/oci_api_key.pem) 字节"
+
+      - name: Retry ARM instance (4 min per run)
+        env:
+          OCI_SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
+          OCI_AD_NAME: ${{ secrets.OCI_AD_NAME }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+        run: |
+          rc=0
+          timeout --signal=TERM 240 python oci_retry_local.py || rc=$?
+          if [ "$rc" = "124" ] || [ "$rc" = "143" ]; then
+            echo "本轮 4 分钟到时，正常结束，等下一次触发"
+          else
+            echo "脚本退出码 rc=$rc"
+          fi
+          exit 0
+
+      - name: Upload result (if any)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: retry-log
+          path: |
+            retry.log
+            result_retry.json
+          if-no-files-found: ignore
+          retention-days: 7
