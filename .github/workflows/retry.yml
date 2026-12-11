@@ -50,7 +50,7 @@ jobs:
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
         run: |
           rc=0
-          timeout --signal=TERM 60 python oci_retry_local.py || rc=$?
+          timeout --signal=TERM 1080 python oci_retry_local.py || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           if [ "$rc" = "124" ] || [ "$rc" = "143" ]; then
             echo "本轮 18 分钟到时，正常结束，等下一次触发"
