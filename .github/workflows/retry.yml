@@ -57,13 +57,3 @@ jobs:
           fi
           exit 0
 
-      - name: Upload result (if any)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: retry-log
-          path: |
-            retry.log
-            result_retry.json
-          if-no-files-found: ignore
-          retention-days: 7
