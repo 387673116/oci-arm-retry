@@ -43,17 +43,36 @@ jobs:
           echo "配置就绪：$(grep -c . ~/.oci/config) 行，key $(stat -c%s ~/.oci/oci_api_key.pem) 字节"
 
       - name: Retry ARM instance (18 min per run)
+        id: retry
         env:
           OCI_SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
           OCI_AD_NAME: ${{ secrets.OCI_AD_NAME }}
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
         run: |
           rc=0
-          timeout --signal=TERM 1080 python oci_retry_local.py || rc=$?
+          timeout --signal=TERM 60 python oci_retry_local.py || rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
           if [ "$rc" = "124" ] || [ "$rc" = "143" ]; then
             echo "本轮 18 分钟到时，正常结束，等下一次触发"
           else
             echo "脚本退出码 rc=$rc"
           fi
+
+      - name: Chain next run
+        if: always() && !cancelled()
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          rc="${{ steps.retry.outputs.rc }}"
+          if [ "$rc" = "0" ]; then
+            echo "脚本正常退出（已抢到或已有实例），不再触发下一轮"
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: token $GH_PAT" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/retry.yml/dispatches" \
+            -d '{"ref":"main"}')
+          echo "下一轮触发 HTTP $code"
           exit 0
 
