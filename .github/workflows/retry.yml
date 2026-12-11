@@ -3,7 +3,7 @@ name: oci-arm-retry
 on:
   schedule:
     # 每 5 分钟触发一次；每个 job 只轮询 4 分钟就结束，避免堆积
-    - cron: '*/5 * * * *'
+    - cron: "*/20 * * * *"'
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   retry:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -42,16 +42,16 @@ jobs:
           chmod 600 ~/.oci/oci_api_key.pem ~/.oci/config
           echo "配置就绪：$(grep -c . ~/.oci/config) 行，key $(stat -c%s ~/.oci/oci_api_key.pem) 字节"
 
-      - name: Retry ARM instance (4 min per run)
+      - name: Retry ARM instance (18 min per run)
         env:
           OCI_SUBNET_ID: ${{ secrets.OCI_SUBNET_ID }}
           OCI_AD_NAME: ${{ secrets.OCI_AD_NAME }}
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
         run: |
           rc=0
-          timeout --signal=TERM 240 python oci_retry_local.py || rc=$?
+          timeout --signal=TERM 1080 python oci_retry_local.py || rc=$?
           if [ "$rc" = "124" ] || [ "$rc" = "143" ]; then
-            echo "本轮 4 分钟到时，正常结束，等下一次触发"
+            echo "本轮 18 分钟到时，正常结束，等下一次触发"
           else
             echo "脚本退出码 rc=$rc"
           fi
