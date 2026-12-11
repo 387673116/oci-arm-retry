@@ -1,0 +1,19 @@
+# 私有配置（含真实 OCID / token，绝不入库）
+local_settings.json
+pushplus.txt
+
+# 运行产物与日志
+retry.log
+wrapper.log
+guard.log
+result_retry.json
+*.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# 备份
+*.bak
+*.bak-*
