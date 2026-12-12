@@ -169,6 +169,12 @@ def load_ads():
     elif AD_NAME in names:
         names.remove(AD_NAME)
         names.insert(0, AD_NAME)
+    # 兜底：租户只返回 1 个 AD 时，按同区命名规则补 AD-2 / AD-3 一起轮换。
+    # 之前日志里 8 次尝试全挤在 AD-1，等于只用了 1/3 的容量池。
+    if len(names) == 1 and names[0].endswith("-AD-1"):
+        prefix = names[0][:-5]
+        names = names + [f"{prefix}-AD-2", f"{prefix}-AD-3"]
+        log("可用域只返回 1 个，按命名规则补足 AD-2 / AD-3 一起轮换")
     AD_NAMES = names
     log("可用域轮换: " + " / ".join(AD_NAMES))
     return AD_NAMES
@@ -311,9 +317,11 @@ def main():
                 log(f"自检失败: {type(e).__name__}")
 
         if rate_hits >= 1:
-            wait = min(300 * (2 ** (rate_hits - 1)), 1800)
-            lo = max(lo, min(int(lo * 1.5), 300))
-            hi = max(hi, min(int(hi * 1.5), 360))
+            # 一次限流只退避 100s（原来 300s，18 分钟一轮里白扔掉 5 分钟），
+            # 连续限流再翻倍，上限 600s。
+            wait = min(100 * (2 ** (rate_hits - 1)), 600)
+            lo = max(lo, min(int(lo * 1.4), 200))
+            hi = max(hi, min(int(hi * 1.4), 260))
             log(f"限流退避 {wait}s，基准间隔上调为 {lo}~{hi}s")
         else:
             good_streak += 1
