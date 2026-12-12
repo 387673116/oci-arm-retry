@@ -54,6 +54,8 @@ jobs:
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           if [ "$rc" = "124" ] || [ "$rc" = "143" ]; then
             echo "本轮 18 分钟到时，正常结束，等下一次触发"
+          elif [ "$rc" = "3" ]; then
+            echo "已抢到一台，未满目标台数，稍后续抢"
           else
             echo "脚本退出码 rc=$rc"
           fi
@@ -65,8 +67,11 @@ jobs:
         run: |
           rc="${{ steps.retry.outputs.rc }}"
           if [ "$rc" = "0" ]; then
-            echo "脚本正常退出（已抢到或已有实例），不再触发下一轮"
+            echo "脚本正常退出（已抢满目标台数），不再触发下一轮"
             exit 0
+          fi
+          if [ "$rc" = "3" ]; then
+            echo "已抢到一台但未满额，继续触发下一轮抢第二台"
           fi
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
             -H "Authorization: token $GH_PAT" \
