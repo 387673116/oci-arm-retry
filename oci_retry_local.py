@@ -38,7 +38,7 @@ _local = load_local_settings()
 
 INSTANCE_NAME = "arm-server"
 UBUNTU_VERSION = "24.04"
-TARGETS = [(2, 12), (4, 14)]
+TARGETS = [(1, 6), (1, 6), (2, 12), (4, 14)]
 ARM_OCPUS, ARM_MEMORY_IN_GBS = TARGETS[0]
 BOOT_VOLUME_SIZE_IN_GBS = 100
 WAIT_RANGE = (75, 105)
