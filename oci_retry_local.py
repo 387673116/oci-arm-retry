@@ -169,12 +169,21 @@ def load_ads():
     elif AD_NAME in names:
         names.remove(AD_NAME)
         names.insert(0, AD_NAME)
-    # 兜底：租户只返回 1 个 AD 时，按同区命名规则补 AD-2 / AD-3 一起轮换。
-    # 之前日志里 8 次尝试全挤在 AD-1，等于只用了 1/3 的容量池。
-    if len(names) == 1 and names[0].endswith("-AD-1"):
-        prefix = names[0][:-5]
-        names = names + [f"{prefix}-AD-2", f"{prefix}-AD-3"]
-        log("可用域只返回 1 个，按命名规则补足 AD-2 / AD-3 一起轮换")
+    # 只拿到 1 个 AD 时，先看 subnet 是不是区域级（regional）。
+    # 区域级 subnet 才能把实例放到同区其他 AD；AD 级 subnet 换 AD 会直接创建失败，
+    # 那种情况就老老实实死磕这一个域，不瞎猜。
+    if len(names) == 1:
+        try:
+            net = oci.core.VirtualNetworkClient(config, timeout=TIMEOUT)
+            subnet_ad = net.get_subnet(SUBNET_ID).data.availability_domain
+            if subnet_ad:
+                log("subnet 是 AD 级（%s），只能在该 AD 创建，不补其他 AD" % subnet_ad.split(":")[-1])
+            elif names[0].endswith("-AD-1"):
+                prefix = names[0][:-5]
+                names = names + [f"{prefix}-AD-2", f"{prefix}-AD-3"]
+                log("subnet 是区域级，补足 AD-2 / AD-3 一起轮换，容量池扩大到 3 个域")
+        except Exception as e:
+            log(f"检查 subnet 失败，保持单 AD: {type(e).__name__}: {str(e)[:100]}")
     AD_NAMES = names
     log("可用域轮换: " + " / ".join(AD_NAMES))
     return AD_NAMES
