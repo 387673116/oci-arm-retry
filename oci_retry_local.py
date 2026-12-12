@@ -36,7 +36,8 @@ def load_local_settings():
 
 _local = load_local_settings()
 
-INSTANCE_NAME = "arm-server"
+INSTANCE_NAME_PREFIX = "arm-server"
+MAX_INSTANCES = 2
 UBUNTU_VERSION = "24.04"
 TARGETS = [(2, 12)]
 ARM_OCPUS, ARM_MEMORY_IN_GBS = TARGETS[0]
@@ -153,12 +154,12 @@ def get_image():
     return images[0].id
 
 
-def try_create(subnet_id, image_id, token):
+def try_create(subnet_id, image_id, token, name):
     compute = oci.core.ComputeClient(config, timeout=TIMEOUT)
     return compute.launch_instance(
         oci.core.models.LaunchInstanceDetails(
             compartment_id=COMPARTMENT_ID,
-            display_name=INSTANCE_NAME,
+            display_name=name,
             availability_domain=AD_NAME,
             shape="VM.Standard.A1.Flex",
             shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
@@ -184,11 +185,31 @@ def list_instances():
     return compute.list_instances(COMPARTMENT_ID).data
 
 
+def live_instances():
+    return [x for x in list_instances()
+            if x.lifecycle_state not in ("TERMINATED", "TERMINATING")]
+
+
+def next_instance_name(live):
+    """在已有实例名里找下一个没被占用的序号，生成 arm-server-N。"""
+    used = set()
+    for x in live:
+        n = (x.display_name or "").strip()
+        if n.startswith(INSTANCE_NAME_PREFIX):
+            suf = n[len(INSTANCE_NAME_PREFIX):].lstrip("-_ ")
+            if suf.isdigit():
+                used.add(int(suf))
+    i = 1
+    while i in used:
+        i += 1
+    return f"{INSTANCE_NAME_PREFIX}-{i}"
+
+
 def main():
     global ARM_OCPUS, ARM_MEMORY_IN_GBS
-    log("=== oci-arm-retry 云主机版启动 ===  目标: A1.Flex 多档轮换 "
+    log("=== oci-arm-retry 云主机版启动 ===  目标: A1.Flex "
         + " / ".join("%d核%dG" % (o, m) for o, m in TARGETS)
-        + " / %dG / Ubuntu%s" % (BOOT_VOLUME_SIZE_IN_GBS, UBUNTU_VERSION))
+        + " / %dG / Ubuntu%s / 最多%d台" % (BOOT_VOLUME_SIZE_IN_GBS, UBUNTU_VERSION, MAX_INSTANCES))
 
     image_id = None
     for i in range(1, 11):
@@ -204,10 +225,13 @@ def main():
         push("甲骨文抢机❌", "云主机版取镜像失败，进程退出")
         return
 
-    for ins in list_instances():
-        if ins.lifecycle_state not in ("TERMINATED", "TERMINATING"):
-            log(f"已存在实例 {ins.display_name} {ins.id} 状态={ins.lifecycle_state}，不再抢")
-            return
+    live = live_instances()
+    if len(live) >= MAX_INSTANCES:
+        log(f"已有 {len(live)} 台实例（{'、'.join(x.display_name for x in live)}），"
+            f"达到上限 {MAX_INSTANCES} 台，不再抢")
+        return
+    target_name = next_instance_name(live)
+    log(f"当前已有 {len(live)} 台，本轮目标 {target_name}（第 {len(live) + 1}/{MAX_INSTANCES} 台）")
 
     attempt = 0
     rate_hits = 0
@@ -219,14 +243,23 @@ def main():
         spec = f"{ARM_OCPUS}核{ARM_MEMORY_IN_GBS}G"
         token = f"arm-{int(time.time()*1000)}-{random.randint(1000,9999)}"
         try:
-            inst = try_create(SUBNET_ID, image_id, token)
-            log(f"✅ 成功! [{spec}] {inst.id} 状态={inst.lifecycle_state}")
+            inst = try_create(SUBNET_ID, image_id, token, target_name)
+            log(f"✅ 成功! [{spec}] {inst.display_name} {inst.id} 状态={inst.lifecycle_state}")
             with open(RESULT_FILE, "w", encoding="utf-8") as f:
                 json.dump({"id": inst.id, "name": inst.display_name,
                            "state": inst.lifecycle_state,
                            "time": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}"}, f, ensure_ascii=False)
-            push("甲骨文抢机✅", f"已创建 {inst.display_name} {ARM_OCPUS}核{ARM_MEMORY_IN_GBS}G")
-            return
+            try:
+                total = len(live_instances())
+            except Exception:
+                total = 0
+            push("甲骨文抢机✅",
+                 f"已创建 {inst.display_name} {ARM_OCPUS}核{ARM_MEMORY_IN_GBS}G / {BOOT_VOLUME_SIZE_IN_GBS}G")
+            if total >= MAX_INSTANCES:
+                log(f"抢到后共 {total} 台，达到上限 {MAX_INSTANCES}，收工")
+                return
+            log(f"抢到后共 {total} 台，未达上限 {MAX_INSTANCES}，退出本轮交下一轮续抢")
+            sys.exit(3)
         except oci.exceptions.ServiceError as e:
             msg = str(e.message or e)
             code = getattr(e, "status", 0)
@@ -245,11 +278,12 @@ def main():
 
         if attempt % SELF_CHECK_EVERY == 0:
             try:
-                live = [x for x in list_instances() if x.lifecycle_state not in ("TERMINATED", "TERMINATING")]
-                if live:
-                    log(f"自检发现实例: {live[0].id} {live[0].display_name}，停止抢机")
-                    push("甲骨文抢机✅", f"自检发现实例 {live[0].display_name}")
+                live = live_instances()
+                if len(live) >= MAX_INSTANCES:
+                    log(f"自检: 已有 {len(live)} 台，达到上限 {MAX_INSTANCES}，停止抢机")
+                    push("甲骨文抢机✅", f"已有 {len(live)} 台实例，达到目标，收工")
                     return
+                log(f"自检: 当前 {len(live)} 台，继续抢 {target_name}")
             except Exception as e:
                 log(f"自检失败: {type(e).__name__}")
 
