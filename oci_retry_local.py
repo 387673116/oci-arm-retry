@@ -42,7 +42,7 @@ UBUNTU_VERSION = "24.04"
 TARGETS = [(2, 12)]
 ARM_OCPUS, ARM_MEMORY_IN_GBS = TARGETS[0]
 BOOT_VOLUME_SIZE_IN_GBS = 100
-WAIT_RANGE = (75, 105)
+WAIT_RANGE = (60, 90)
 SELF_CHECK_EVERY = 20
 TIMEOUT = (10, 30)
 NET_ERR_SLEEP = 30
@@ -169,21 +169,10 @@ def load_ads():
     elif AD_NAME in names:
         names.remove(AD_NAME)
         names.insert(0, AD_NAME)
-    # 只拿到 1 个 AD 时，先看 subnet 是不是区域级（regional）。
-    # 区域级 subnet 才能把实例放到同区其他 AD；AD 级 subnet 换 AD 会直接创建失败，
-    # 那种情况就老老实实死磕这一个域，不瞎猜。
+    # 只拿到 1 个 AD：多半是单 AD 区域（大阪就是），或 subnet 是 AD 级的。
+    # 实测补 AD-2/AD-3 会直接 400，白浪费三分之二的尝试，所以不猜，老实死磕这一个域。
     if len(names) == 1:
-        try:
-            net = oci.core.VirtualNetworkClient(config, timeout=TIMEOUT)
-            subnet_ad = net.get_subnet(SUBNET_ID).data.availability_domain
-            if subnet_ad:
-                log("subnet 是 AD 级（%s），只能在该 AD 创建，不补其他 AD" % subnet_ad.split(":")[-1])
-            elif names[0].endswith("-AD-1"):
-                prefix = names[0][:-5]
-                names = names + [f"{prefix}-AD-2", f"{prefix}-AD-3"]
-                log("subnet 是区域级，补足 AD-2 / AD-3 一起轮换，容量池扩大到 3 个域")
-        except Exception as e:
-            log(f"检查 subnet 失败，保持单 AD: {type(e).__name__}: {str(e)[:100]}")
+        log("只有 1 个可用域（单 AD 区域），死磕该域，不追加其他 AD")
     AD_NAMES = names
     log("可用域轮换: " + " / ".join(AD_NAMES))
     return AD_NAMES
