@@ -48,6 +48,7 @@ TIMEOUT = (10, 30)
 NET_ERR_SLEEP = 30
 
 AD_NAME = os.environ.get("OCI_AD_NAME") or _local.get("ad_name") or "KjKl:AP-OSAKA-1-AD-1"
+AD_NAMES = []  # 启动时由 load_ads() 填充；尝试时按顺序轮换，避免死磕单一可用域
 SUBNET_ID = os.environ.get("OCI_SUBNET_ID") or _local.get("subnet_id") or ""
 
 # 单实例锁
@@ -154,13 +155,32 @@ def get_image():
     return images[0].id
 
 
-def try_create(subnet_id, image_id, token, name):
+def load_ads():
+    """拉取租户下的所有可用域；配置里指定的 AD_NAME 排最前，取不到就只用它。"""
+    global AD_NAMES
+    try:
+        identity = oci.identity.IdentityClient(config, timeout=TIMEOUT)
+        names = [a.name for a in identity.list_availability_domains(COMPARTMENT_ID).data]
+    except Exception as e:
+        log(f"取可用域失败，回退单 AD: {type(e).__name__}: {str(e)[:120]}")
+        names = []
+    if not names:
+        names = [AD_NAME]
+    elif AD_NAME in names:
+        names.remove(AD_NAME)
+        names.insert(0, AD_NAME)
+    AD_NAMES = names
+    log("可用域轮换: " + " / ".join(AD_NAMES))
+    return AD_NAMES
+
+
+def try_create(subnet_id, image_id, token, name, ad):
     compute = oci.core.ComputeClient(config, timeout=TIMEOUT)
     return compute.launch_instance(
         oci.core.models.LaunchInstanceDetails(
             compartment_id=COMPARTMENT_ID,
             display_name=name,
-            availability_domain=AD_NAME,
+            availability_domain=ad,
             shape="VM.Standard.A1.Flex",
             shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
                 ocpus=ARM_OCPUS,
@@ -225,6 +245,8 @@ def main():
         push("甲骨文抢机❌", "云主机版取镜像失败，进程退出")
         return
 
+    load_ads()
+
     live = live_instances()
     if len(live) >= MAX_INSTANCES:
         log(f"已有 {len(live)} 台实例（{'、'.join(x.display_name for x in live)}），"
@@ -240,10 +262,11 @@ def main():
     while True:
         attempt += 1
         ARM_OCPUS, ARM_MEMORY_IN_GBS = TARGETS[(attempt - 1) % len(TARGETS)]
-        spec = f"{ARM_OCPUS}核{ARM_MEMORY_IN_GBS}G"
+        ad = AD_NAMES[(attempt - 1) % len(AD_NAMES)]
+        spec = f"{ARM_OCPUS}核{ARM_MEMORY_IN_GBS}G@{ad.split(':')[-1]}"
         token = f"arm-{int(time.time()*1000)}-{random.randint(1000,9999)}"
         try:
-            inst = try_create(SUBNET_ID, image_id, token, target_name)
+            inst = try_create(SUBNET_ID, image_id, token, target_name, ad)
             log(f"✅ 成功! [{spec}] {inst.display_name} {inst.id} 状态={inst.lifecycle_state}")
             with open(RESULT_FILE, "w", encoding="utf-8") as f:
                 json.dump({"id": inst.id, "name": inst.display_name,
