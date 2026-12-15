@@ -66,8 +66,10 @@ def recent_runs():
             return "查不到运行记录"
         r = runs[0]
         t = datetime.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(CST)
-        state = "进行中" if r["status"] != "completed" else ("成功" if r["conclusion"] == "success" else r["conclusion"])
-        return f"最近一轮 {t:%m-%d %H:%M} 跑完（{state}）"
+        if r["status"] != "completed":
+            return f"最近一轮 {t:%m-%d %H:%M} 开跑，仍在进行，每 20 分钟一轮"
+        state = "正常结束" if r["conclusion"] == "success" else f"异常（{r['conclusion']}）"
+        return f"最近一轮 {t:%m-%d %H:%M} 已{state}，每 20 分钟一轮"
     except Exception as e:
         return f"（查运行状态失败：{type(e).__name__}）"
 
