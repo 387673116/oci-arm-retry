@@ -1,0 +1,50 @@
+name: 甲骨文抢机日报
+
+on:
+  schedule:
+    # UTC 23:30 = 北京时间 07:30
+    - cron: "30 23 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: oci-daily-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install OCI SDK
+        run: pip install -r requirements.txt
+
+      - name: Prepare OCI credentials
+        env:
+          OCI_CONFIG: ${{ secrets.OCI_CONFIG }}
+          OCI_API_KEY: ${{ secrets.OCI_API_KEY }}
+          OCI_SSH_PUBLIC_KEY: ${{ secrets.OCI_SSH_PUBLIC_KEY }}
+        run: |
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_API_KEY" > ~/.oci/oci_api_key.pem
+          printf '%s\n' "$OCI_SSH_PUBLIC_KEY" > ~/.oci/ssh_key.pub
+          printf '%s\n' "$OCI_CONFIG" > ~/.oci/config
+          sed -i "s|/home/runner|$HOME|g" ~/.oci/config
+          chmod 600 ~/.oci/oci_api_key.pem ~/.oci/config
+
+      - name: Send daily report
+        env:
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_COUNT: '2'
+        run: python daily_report.py
