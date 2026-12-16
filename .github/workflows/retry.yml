@@ -60,6 +60,27 @@ jobs:
             echo "脚本退出码 rc=$rc"
           fi
 
+      - name: Daily report (07:30 CST)
+        if: always() && !cancelled()
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          # GitHub 的 schedule 在本仓库几乎不生效（最近 100 轮仅 2 次由 cron 触发），
+          # 所以早报不靠 cron，改搭在这条每 20 分钟必然出现一次的运行上兜住。
+          hm=$(date -u +%H%M | sed 's/^0*//'); hm=${hm:-0}
+          if [ "$hm" -lt 2330 ]; then echo "UTC $hm 未到 23:30，跳过日报检查"; exit 0; fi
+          today=$(date -u +%F)
+          last=$(curl -s -H "Authorization: token $GH_PAT" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/daily_report.yml/runs?per_page=1" \
+            | python3 -c "import sys,json;r=json.load(sys.stdin).get('workflow_runs',[]);print(r[0]['created_at'][:10] if r else '')")
+          echo "今天(UTC)=$today 最近日报日期=$last"
+          if [ "$last" = "$today" ]; then echo "今天已发过日报，跳过"; exit 0; fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: token $GH_PAT" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/daily_report.yml/dispatches" \
+            -d '{"ref":"main"}')
+          echo "日报触发 HTTP $code"
+
       - name: Chain next run
         if: always() && !cancelled()
         env:
